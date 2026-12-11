@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import time
 
@@ -60,15 +61,20 @@ def target_size(width, height, max_short_side):
 
 
 def _ffprobe_for(ffmpeg):
+    """ffprobe next to the given ffmpeg, else the one on PATH (VHS may use imageio-ffmpeg's lone binary, no ffprobe beside it)."""
     d, name = os.path.split(ffmpeg)
-    probe = name.replace("ffmpeg", "ffprobe") if "ffmpeg" in name else "ffprobe"
-    return os.path.join(d, probe) if d else probe
+    if d and "ffmpeg" in name:
+        candidate = os.path.join(d, name.replace("ffmpeg", "ffprobe"))
+        if os.path.isfile(candidate):
+            return candidate
+    return shutil.which("ffprobe") or "ffprobe"
 
 
 def prepare(path, max_short_side, cache_dir, ffmpeg="ffmpeg", ffprobe=None, run=subprocess.run):
     """Path of the video to load: `path` itself when no shrink is needed, else the cached shrunk copy (made if missing)."""
     if max_short_side <= 0:
         return path
+    max_short_side += max_short_side % 2  # yuv420p needs even sides
     ffprobe = ffprobe or _ffprobe_for(ffmpeg)
     width, height = probe_size(path, ffprobe)
     size = target_size(width, height, max_short_side)

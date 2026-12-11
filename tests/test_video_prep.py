@@ -155,3 +155,18 @@ def test_rotated_phone_clip_is_shrunk_upright(tmp_path, cache):
     v, _ = probe(vp.prepare(rot, 720, cache, run=Counter()))
     assert (v["width"], v["height"]) == (720, 1280)
     assert not any(sd.get("rotation") for sd in v.get("side_data_list", []))
+
+
+def test_ffprobe_lookup_falls_back_to_path(tmp_path):
+    lone = tmp_path / "ffmpeg-linux64-v4.2.2"  # imageio-ffmpeg style: no ffprobe beside it
+    lone.write_bytes(b"")
+    assert vp._ffprobe_for(str(lone)) == (shutil.which("ffprobe") or "ffprobe")
+    (tmp_path / "ffprobe-linux64-v4.2.2").write_bytes(b"")
+    assert vp._ffprobe_for(str(lone)) == str(tmp_path / "ffprobe-linux64-v4.2.2")
+    assert vp._ffprobe_for("ffmpeg") == (shutil.which("ffprobe") or "ffprobe")
+
+
+def test_odd_setting_is_made_even(tmp_path, cache):
+    src = make_clip(tmp_path / "a.mp4", 1080, 1920)
+    v, _ = probe(vp.prepare(src, 719, cache, run=Counter()))
+    assert (v["width"], v["height"]) == (720, 1280)
