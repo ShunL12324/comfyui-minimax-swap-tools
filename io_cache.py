@@ -13,8 +13,11 @@ import threading
 import time
 
 import torch
+import folder_paths
 import nodes
 from comfy_api.latest import ComfyExtension, io
+
+from . import video_prep
 
 
 def vhs_module():
@@ -182,10 +185,17 @@ def ffmpeg_direct_load(module, video, force_rate, frame_load_cap, skip_first_fra
     return (images, len(images), audio, video_info)
 
 
+def prep_cache_dir():
+    return os.environ.get('VIDEO_PREP_CACHE') or os.path.join(folder_paths.get_user_directory(), 'video_prep_cache')
+
+
 def fast_load(kwargs, decoder='ffmpeg'):
     module = vhs_module()
     kwargs = dict(kwargs)
+    max_short_side = int(kwargs.pop('max_short_side', 0) or 0)
     path = module.folder_paths.get_annotated_filepath(module.strip_path(kwargs['video']))
+    # shrink once to max_short_side (aspect kept) and load the cached copy; 0 or a small enough video = the file itself
+    path = video_prep.prepare(path, max_short_side, prep_cache_dir(), ffmpeg=module.ffmpeg_path or 'ffmpeg')
     kwargs['video'] = path
     rate = kwargs.get('force_rate') or module._source_fps(path)
     start, duration = kwargs.pop('start_time', 0) or 0, kwargs.pop('duration', 0) or 0
@@ -202,7 +212,12 @@ def fast_load(kwargs, decoder='ffmpeg'):
 class FastTrim:
     @classmethod
     def INPUT_TYPES(cls):
-        return nodes.NODE_CLASS_MAPPINGS['VHS_LoadVideoTrim'].INPUT_TYPES()
+        types = copy.deepcopy(nodes.NODE_CLASS_MAPPINGS['VHS_LoadVideoTrim'].INPUT_TYPES())
+        types.setdefault('optional', {})['max_short_side'] = ('INT', {
+            'default': 0, 'min': 0, 'max': 8192, 'step': 8,
+            'tooltip': 'Shrink videos whose shorter side is larger than this (aspect kept) before loading. The shrunk copy is '
+                       'made once per video and cached on disk (user/video_prep_cache). 0 = load as is.'})
+        return types
     RETURN_TYPES = ('IMAGE', 'INT', 'AUDIO', 'VHS_VIDEOINFO')
     RETURN_NAMES = ('IMAGE', 'frame_count', 'audio', 'video_info')
     FUNCTION = 'load_video'
@@ -217,6 +232,9 @@ class FastTrim:
 
 
 class ReadBenchmark(FastTrim):
+    @classmethod
+    def INPUT_TYPES(cls):  # parity against VHS_LoadVideoTrim: same inputs, no shrink
+        return nodes.NODE_CLASS_MAPPINGS['VHS_LoadVideoTrim'].INPUT_TYPES()
     OUTPUT_NODE = True
     RETURN_TYPES = ()
     RETURN_NAMES = ()
