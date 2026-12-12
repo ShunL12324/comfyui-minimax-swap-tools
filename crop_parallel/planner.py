@@ -505,3 +505,26 @@ def plan(binary, sel, p, divisible_by=16):
               "width": int(bw[i]), "height": int(bh[i])} for i in range(n)]
     return boxes, {"aspect": ar, "swept": ar_manual <= 0,
                    "candidates": len(tried)}
+
+
+def plan_shots(binary, sel, p, segs, divisible_by=16):
+    """plan() per shot (segs = [(a, b), ...] frame ranges between hard cuts), so the crop path never drags over a cut.
+
+    The whole clip is planned first; its aspect ratio is then fixed for every shot so all crops resize to one output
+    shape without distortion. A shot whose masks are empty keeps the whole-clip boxes. One shot = plain plan().
+    """
+    boxes_all, info = plan(binary, sel, p, divisible_by)
+    if len(segs) <= 1:
+        return boxes_all, info
+    p_shot = dict(p, aspect_ratio=info["aspect"], seamless_loop=False)
+    boxes = []
+    for a, b in segs:
+        if b - a > 0 and binary[a:b].any():
+            try:
+                shot, _ = plan(binary[a:b], sel, p_shot, divisible_by)
+            except (RuntimeError, ValueError):  # infeasible shape for this shot: keep the whole-clip path
+                shot = boxes_all[a:b]
+        else:
+            shot = boxes_all[a:b]
+        boxes.extend(shot)
+    return boxes, dict(info, shots=len(segs))

@@ -11,6 +11,8 @@ from comfy_extras.nodes_sam3 import SAM3_VideoTrack
 from comfy.ldm.sam3.tracker import unpack_masks
 import comfy.model_management
 
+from . import scene_cuts
+
 _FLOW_THREADS_LOCK=threading.RLock()
 
 
@@ -78,6 +80,16 @@ class SAM3TemporalMask:
 
     def run(self,images,model,conditioning,stride=4,detection_every_frames=6,
             flow_width=256,motion_compensation=True):
+        # hard cuts: track each shot on its own, so neither SAM's memory nor the optical-flow interpolation crosses a cut
+        segs=scene_cuts.segments(images,'SAM3TemporalMask')
+        if len(segs)==1:
+            return self._run(images,model,conditioning,stride,detection_every_frames,flow_width,motion_compensation)
+        parts=[self._run(images[a:b],model,conditioning,stride,detection_every_frames,flow_width,motion_compensation)[0]
+               for a,b in segs]
+        return (torch.cat(parts,dim=0),)
+
+    def _run(self,images,model,conditioning,stride=4,detection_every_frames=6,
+             flow_width=256,motion_compensation=True):
         started_at=time.perf_counter()
         indices=sample_indices(len(images),stride)
         selected=images[indices]

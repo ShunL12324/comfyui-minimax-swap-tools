@@ -31,6 +31,7 @@ import comfy.utils
 from comfy_api.latest import io
 
 from . import planner
+from .. import scene_cuts
 
 CATEGORY = "MaskVidExperiments"
 
@@ -249,7 +250,9 @@ def _plan_and_crop(original_images, masks, sel, p, divisible_by,
     else:
         if not binary.any():
             raise ValueError("all masks are empty, nothing to crop")
-        boxes, info = _perf_call('crop.plan', lambda: planner.plan(binary, sel, p, divisible_by))
+        # hard cuts: plan each shot on its own (same aspect), so the crop does not drag across a cut
+        segs = scene_cuts.segments(original_images, "SubjectCrop")
+        boxes, info = _perf_call('crop.plan', lambda: planner.plan_shots(binary, sel, p, segs, divisible_by))
 
     bw = max(b["width"] for b in boxes)
     bh = max(b["height"] for b in boxes)
@@ -263,8 +266,8 @@ def _plan_and_crop(original_images, masks, sel, p, divisible_by,
         # a box spanning a whole off-grid image axis is resized onto the grid
         gw = math.ceil(bw / divisible_by) * divisible_by
         gh = math.ceil(bh / divisible_by) * divisible_by
-        if (gw, gh) != (bw, bh):
-            size = (gw, gh)
+        if (gw, gh) != (bw, bh) or any((b["width"], b["height"]) != (bw, bh) for b in boxes):
+            size = (gw, gh)  # also when shots planned different box sizes: one output size for the batch
     if upscale_megapixels != 0:
         up = _upscale_size(*(size or (bw, bh)), upscale_megapixels, divisible_by)
         if up is not None:
