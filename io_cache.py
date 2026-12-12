@@ -185,6 +185,25 @@ def ffmpeg_direct_load(module, video, force_rate, frame_load_cap, skip_first_fra
     return (images, len(images), audio, video_info)
 
 
+# A combo, not an INT: VHS restores a missing widget only when its default is truthy, so an INT defaulting to 0 came out
+# as null on workflows saved before this input existed (video-edit.json: "couldn't convert max_short_side"). "off" is truthy.
+SHORT_SIDE_OPTIONS = ['off', '540', '720', '1080']
+
+
+def parse_short_side(value):
+    """Combo value, int, None or junk -> pixels (0 = off). Never raises: a bad value only turns the shrink off."""
+    if value is None or isinstance(value, bool):
+        return 0
+    text = str(value).strip().lower()
+    if text in ('', 'off', 'none', 'disabled'):
+        return 0
+    try:
+        return max(0, int(float(text)))
+    except ValueError:
+        logging.warning('[video_prep] ignoring max_short_side=%r', value)
+        return 0
+
+
 def prep_cache_dir():
     return os.environ.get('VIDEO_PREP_CACHE') or os.path.join(folder_paths.get_user_directory(), 'video_prep_cache')
 
@@ -192,7 +211,7 @@ def prep_cache_dir():
 def fast_load(kwargs, decoder='ffmpeg'):
     module = vhs_module()
     kwargs = dict(kwargs)
-    max_short_side = int(kwargs.pop('max_short_side', 0) or 0)
+    max_short_side = parse_short_side(kwargs.pop('max_short_side', None))
     path = module.folder_paths.get_annotated_filepath(module.strip_path(kwargs['video']))
     # shrink once to max_short_side (aspect kept) and load the cached copy; 0 or a small enough video = the file itself
     path = video_prep.prepare(path, max_short_side, prep_cache_dir(), ffmpeg=module.ffmpeg_path or 'ffmpeg')
@@ -213,11 +232,17 @@ class FastTrim:
     @classmethod
     def INPUT_TYPES(cls):
         types = copy.deepcopy(nodes.NODE_CLASS_MAPPINGS['VHS_LoadVideoTrim'].INPUT_TYPES())
-        types.setdefault('optional', {})['max_short_side'] = ('INT', {
-            'default': 0, 'min': 0, 'max': 8192, 'step': 8,
+        types.setdefault('optional', {})['max_short_side'] = (SHORT_SIDE_OPTIONS, {
+            'default': 'off',
             'tooltip': 'Shrink videos whose shorter side is larger than this (aspect kept) before loading. The shrunk copy is '
-                       'made once per video and cached on disk (user/video_prep_cache). 0 = load as is.'})
+                       'made once per video and cached on disk (user/video_prep_cache). off = load as is.'})
         return types
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, max_short_side=None):
+        # listed here so ComfyUI skips its combo check for it: null (old workflows) or a plain 720 from an API prompt
+        # must not stop the run; load_video parses whatever arrives
+        return True
     RETURN_TYPES = ('IMAGE', 'INT', 'AUDIO', 'VHS_VIDEOINFO')
     RETURN_NAMES = ('IMAGE', 'frame_count', 'audio', 'video_info')
     FUNCTION = 'load_video'

@@ -57,14 +57,15 @@ def io_cache(tmp_path, monkeypatch):
 
 def test_input_added_and_vhs_types_untouched(io_cache):
     types_ = io_cache.FastTrim.INPUT_TYPES()
-    assert types_["optional"]["max_short_side"][1]["default"] == 0
+    spec = types_["optional"]["max_short_side"]
+    assert spec[1]["default"] == "off" and spec[1]["default"] in spec[0] and "720" in spec[0]
     assert "max_short_side" not in io_cache.nodes.NODE_CLASS_MAPPINGS["VHS_LoadVideoTrim"].INPUT_TYPES()["optional"]
     assert "max_short_side" not in io_cache.ReadBenchmark.INPUT_TYPES().get("optional", {})
 
 
 def test_fast_load_uses_cached_copy(io_cache, tmp_path):
     make_clip(tmp_path / "a.mp4", 1080, 1920)
-    kw = dict(video="a.mp4", force_rate=24, start_time=0.5, duration=1.0, select_every_nth=1, max_short_side=720)
+    kw = dict(video="a.mp4", force_rate=24, start_time=0.5, duration=1.0, select_every_nth=1, max_short_side="720")
     io_cache.FastTrim().load_video(**kw)
     loaded = io_cache.seen["video"]
     assert loaded.startswith(str(tmp_path / "user" / "video_prep_cache"))
@@ -79,3 +80,18 @@ def test_fast_load_default_is_original_file(io_cache, tmp_path):
     io_cache.FastTrim().load_video(video="a.mp4", force_rate=24, start_time=0, duration=0, select_every_nth=1)
     assert io_cache.seen["video"] == str(tmp_path / "a.mp4")
     assert not (tmp_path / "user").exists()
+
+
+@pytest.mark.parametrize("value,want", [(None, 0), ("off", 0), ("", 0), ("720", 720), (720, 720), ("1080", 1080),
+                                        (720.0, 720), ("image", 0), (False, 0), (-5, 0)])
+def test_parse_short_side_never_raises(io_cache, value, want):
+    assert io_cache.parse_short_side(value) == want
+
+
+def test_old_workflow_null_value_loads_original(io_cache, tmp_path):
+    """A workflow saved before the input existed sends null: no validation error (VALIDATE_INPUTS lists it), no shrink."""
+    make_clip(tmp_path / "a.mp4", 1080, 1920)
+    assert io_cache.FastTrim.VALIDATE_INPUTS(max_short_side=None) is True
+    io_cache.FastTrim().load_video(video="a.mp4", force_rate=24, start_time=0, duration=0, select_every_nth=1,
+                                   max_short_side=None)
+    assert io_cache.seen["video"] == str(tmp_path / "a.mp4")
